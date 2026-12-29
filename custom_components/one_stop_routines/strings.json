@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up One Stop Smart Homes?",
+        "description": "Loads the dashboard cards automatically. All signed-in users with device control can edit One Stop light and shade routines. Other supported schedules require administrator sharing. Read-only users cannot edit."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  }
+}
