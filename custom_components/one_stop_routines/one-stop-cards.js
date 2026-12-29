@@ -601,10 +601,20 @@ window.addEventListener('pointercancel', end, true);
               if (this.managed(c, st)) continue;
               const ts = arr(c.triggers ?? c.trigger),
                 clock = (t) => !!solar(t) || ['time', 'time_pattern'].includes(t?.trigger ?? t?.platform);
-              if (!ts.some(clock)) continue;
-              if (this.collect(c, st, match, ts)) continue;
-              if (!ts.every(clock)) continue;
-              const times = ts.map((t) => this.label(t));
+              if (ts.some(clock) && this.collect(c, st, match, ts)) continue;
+              // Show Sun timestamp changes as information, not editable clock triggers.
+              const phase = (t) => {
+                if (!shade || this.member || (t?.trigger ?? t?.platform) !== 'state') return null;
+                const keys = arr(t.entity_id);
+                if (keys.length !== 1 || Object.keys(t).some((k) =>
+                  !['trigger', 'platform', 'entity_id', 'id', 'alias', 'enabled'].includes(k))) return null;
+                const key = keys[0];
+                if (h.entities?.[key]?.platform !== 'sun' || h.states[key]?.attributes?.device_class !== 'timestamp') return null;
+                if (key === 'sensor.sun_next_dawn') return 'Dawn sensor';
+                return key === 'sensor.sun_next_dusk' ? 'Dusk sensor' : null;
+              };
+              if (!ts.length || !ts.every((t) => clock(t) || phase(t))) continue;
+              const times = ts.map((t) => phase(t) || this.label(t));
               this.other.push({
                 c,
                 st,
