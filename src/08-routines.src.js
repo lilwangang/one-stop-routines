@@ -459,7 +459,93 @@
       );
     }
 
+    shadePair(c) {
+      const h = this.h, ts = c.triggers, root = c.actions?.[0];
+      if (!this.shade || this.member || !h.user.is_admin || !Array.isArray(ts) || ts.length !== 2 ||
+          c.trigger || c.action || c.condition || c.conditions?.length || c.actions?.length !== 1 ||
+          root?.choose?.length !== 2 || root.default || root.enabled === false) return null;
+      const areaOf = (key) => {
+        const e = h.entities?.[key];
+        return e?.area_id || h.devices?.[e?.device_id]?.area_id;
+      };
+      const area = areaOf(this.lights[0]?.[1]);
+      if (!area || !this.lights.every((l) => areaOf(l[1]) === area)) return null;
+      const rows = [];
+      for (const [i,t] of ts.entries()) {
+        if (!t.id || typeof t.id !== 'string' || ts[1-i].id === t.id || t.enabled === false) return null;
+        const kind = this.pairKind(t);
+        if (!kind) return null;
+        const b = root.choose.find((v) => v.conditions?.some((w) =>
+          w.condition === 'trigger' && same([].concat(w.id), [t.id])));
+        if (!b || b.sequence?.length !== 1 || b.conditions.filter((w) => w.condition === 'trigger').length !== 1 ||
+            b.conditions.some((w) => w.enabled === false || !(w.condition === 'trigger' ||
+              (w.condition === 'time' && Array.isArray(w.weekday) && w.weekday.length &&
+               w.weekday.every((d) => sets['Every day'].includes(d)) && !w.before && !w.after))) || b.conditions.length > 2) return null;
+        const a = b.sequence[0];
+        if (a.enabled === false || !same(a.target,{area_id:area}) || Object.keys(a.data || {}).length ||
+            !['cover.open_cover','cover.close_cover'].includes(a.action)) return null;
+        const open = a.action === 'cover.open_cover';
+        rows.push({ i, area, open, title: open ? 'Open shades' : 'Close shades',
+          days: b.conditions.find((w) => w.condition === 'time')?.weekday, kind });
+      }
+      return rows[0].open !== rows[1].open ? rows.sort((a,b) => b.open - a.open) : null;
+    }
+    pairKind(t) {
+      const only = (...keys) => Object.keys(t).every((k) => ['id','alias','enabled','trigger',...keys].includes(k));
+      if (t.trigger === 'time' && fixed(t) && only('at')) return 'time';
+      if (t.trigger === 'sun' && solar(t) && only('event')) return t.event;
+      if (['sun.sunrise','sun.sunset'].includes(t.trigger) && only('options') &&
+          (!t.options || (Object.keys(t.options).every((k) => ['offset','offset_type'].includes(k)) &&
+            Object.values(t.options.offset || {}).every((v) => v === 0)))) return solar(t);
+      if (t.trigger !== 'state' || !only('entity_id')) return null;
+      return ['dawn','dusk'].find((k) => same([].concat(t.entity_id), ['sensor.sun_next_' + k]) && this.hasPhase(k));
+    }
+    hasPhase(k) {
+      const key = 'sensor.sun_next_' + k;
+      return this.h.entities?.[key]?.platform === 'sun' && this.h.states[key]?.attributes?.device_class === 'timestamp';
+    }
+    pairPanel() {
+      const choices = { dawn:'Dawn sensor', dusk:'Dusk sensor', sunrise:'Sunrise', sunset:'Sunset', time:'Time' };
+      return `<p>${esc(this.selected.name)}</p><small>All covers in ${esc(this.h.areas?.[this.pair[0].area]?.name || this.pair[0].area)}. Sensor options run when the Sun timestamp changes.</small>` +
+        this.pair.map(({i,title,days}) => {
+          const {kind,time} = this.pairDraft[i];
+          const buttons = (...keys) => '<div class="group">' + keys.filter((k) => !['dawn','dusk'].includes(k) || this.hasPhase(k))
+            .map((k) => btn(`pair:${i}:${k}`,choices[k],kind === k)).join('') + '</div>';
+          return `<article><h3>${title}</h3><small>${esc(days?.join(', ') || 'Every day')}</small>` +
+            buttons('dawn','dusk') + buttons('sunrise','sunset','time') +
+            (kind === 'time' ? `<label class="field">${title}<input required type="time" data-pair="${i}" value="${esc(time)}"></label>` : '') + '</article>';
+        }).join('') + `<small role="status">${esc(this.message || 'Existing days and actions stay unchanged.')}</small><footer>${btn('cancel','Cancel')}${btn('review4','Review changes',false,'','primary')}</footer>`;
+    }
+    syncPair() {
+      for (const input of this.d.querySelectorAll('[data-pair]')) this.pairDraft[input.dataset.pair].time = input.value;
+    }
+    reviewPair() {
+      this.syncPair();
+      const status = this.d.querySelector('[role=status]');
+      this.draft = structuredClone(this.original);
+      this.changes = [];
+      const labels = [];
+      for (const row of this.pair) {
+        const {i,title} = row, old = this.original.triggers[i], {kind,time} = this.pairDraft[i];
+        if (kind === 'time' && !fixed({trigger:'time',at:time})) { status.textContent = 'Choose a time for ' + title + '.'; return; }
+        const label = (k,at) => k === 'time' ? at.slice(0,5) : ['dawn','dusk'].includes(k) ? k + ' sensor' : k;
+        const before = label(row.kind,old.at), after = label(kind,time);
+        labels.push(after);
+        if (before === after) continue;
+        const trigger = kind === 'time' ? {trigger:'time',at:time.slice(0,5)+':00'} :
+          ['sunrise','sunset'].includes(kind) ? {trigger:'sun',event:kind} : {trigger:'state',entity_id:['sensor.sun_next_'+kind]};
+        for (const key of ['id','alias','enabled']) if (key in old) trigger[key] = old[key];
+        this.draft.triggers[i] = trigger;
+        this.changes.push(`${title}: ${before} → ${after}`);
+      }
+      if (labels[0] === labels[1]) { status.textContent = 'Choose different opening and closing times.'; return; }
+      if (!this.changes.length) { status.textContent = 'Make a change first.'; return; }
+      this.step = 7;
+      this.render();
+    }
     startEdit(row) {
+      this.pair = row.times ? this.shadePair(row.c) : null;
+      this.pairDraft = this.pair && row.c.triggers.map((t) => ({kind:this.pairKind(t),time:t.at?.slice(0,5) || ''}));
       this.selected = row;
       this.original = row.c;
       this.draft = structuredClone(row.c);
@@ -594,6 +680,7 @@
       const back = btn('cancel', 'Cancel');
       if (this.step === 7)
         return `<p>${this.changes.map(esc).join('<br>')}</p><small>This changes the automation. Action edits affect every trigger sharing those actions. Conditions stay as they are.</small><footer>${btn('revise', 'Back')}${btn('apply', 'Save changes', false, '', 'primary')}</footer>`;
+      if (this.pair) return this.pairPanel();
       let body = this.fields();
       const item = this.access.get(this.original.id);
       if (!this.member && item && !item.owned && same(this.original, item.config))
@@ -625,6 +712,7 @@
       return true;
     }
     review4() {
+      if (this.pair) return this.reviewPair();
       if (!this.sync4()) return;
       this.changes = [];
       const after = this.draft;
@@ -743,6 +831,9 @@
           this.d.open &&
           same(inventory(this.card), this.lights),
       );
+      if (op === 'save' && this.step === 7 && this.pair) {
+        check(same(this.shadePair(old.raw), this.pair) && this.shadePair(next));
+      }
       pool.delete(this.h.connection);
       if (op === 'toggle') {
         await this.h.callService('automation', old.state === 'on' ? 'turn_off' : 'turn_on', {
@@ -915,7 +1006,10 @@
               };
         this.step = this.member ? 2 : 1;
       } else if (k === 'slot') this.startEdit(this.slots[+v]);
-      else if (k === 'enable' || k === 'weekday') {
+      else if (k === 'pair' && this.pair && this.step === 6) {
+        this.syncPair();
+        this.pairDraft[+v].kind = a.split(':')[2];
+      } else if (k === 'enable' || k === 'weekday') {
         if (!this.sync4()) return;
         const t = trigs(this.draft)[this.selected.i];
         if (k === 'enable') t.enabled = t.enabled === false;

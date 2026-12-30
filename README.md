@@ -1,6 +1,6 @@
-# One Stop Smart Homes 1.0.1
+# One Stop Smart Homes 1.0.2
 
-The admin Shade popup now recognizes schedules triggered by changes to the Sun integration’s next dawn and next dusk timestamp sensors, including area targets. These sensor schedules are informational; household editing permissions are unchanged.
+The admin Shade popup now recognizes schedules triggered by changes to the Sun integration’s next dawn and next dusk timestamp sensors, including area targets. Admins can change opening and closing triggers independently for matched single-area shade pairs. Existing weekday conditions and actions stay intact. Other sensor schedules remain informational; household permissions are unchanged.
 
 One Home Assistant integration with 19 dashboard cards and household routine editing. Requires Home Assistant 2026.12.4 or newer. No separate card download or resource registration.
 
